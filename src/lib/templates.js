@@ -1,4 +1,6 @@
 // Vorlagen beim Anlegen eines Projekts: Phasen und Startaufgaben.
+import { emptyProject, newId } from './schema.js'
+
 export const TEMPLATES = [
   { id: 'leer', name: 'Leeres Projekt', phases: [], tasks: [] },
   {
@@ -45,3 +47,11 @@ export const TEMPLATES = [
     ],
   },
 ]
+
+/** Neue Projektdatei aus Vorlage. */
+export function projectFromTemplate(templateId = 'leer', info = {}) {
+  const tpl = TEMPLATES.find((t) => t.id === templateId) ?? TEMPLATES[0]
+  const data = emptyProject({ phases: [...tpl.phases], ...info })
+  data.tasks = tpl.tasks.map(([phase, title]) => ({ id: newId(), title, phase, due: null, done: false, doneAt: null, who: '', note: '' }))
+  return data
+}

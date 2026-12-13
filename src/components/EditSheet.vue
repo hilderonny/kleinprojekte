@@ -37,6 +37,8 @@ function save() {
     } else if (f.type === 'date') v = v || null
     else if (typeof v === 'string') v = v.trim()
     if (f.required && (v === null || v === '')) return (error.value = `Bitte „${f.label}“ ausfüllen.`)
+    const err = f.check?.(v)
+    if (err) return (error.value = `${f.label}: ${err}`)
     out[f.key] = v
   }
   emit('save', out)

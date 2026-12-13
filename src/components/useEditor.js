@@ -1,4 +1,4 @@
-// Steuert den Bearbeiten-Dialog: öffnen, speichern, löschen.
+// Steuert den Bearbeiten-Dialog: öffnen, speichern, löschen (nur wenn ausgecheckt).
 import { ref } from 'vue'
 import { useDataStore } from '../stores/data.js'
 
@@ -7,7 +7,7 @@ export function useEditor() {
   const editing = ref(null) // { kind, item, defaults }
 
   function open(kind, item = null, defaults = {}) {
-    editing.value = { kind, item, defaults }
+    if (store.editable) editing.value = { kind, item, defaults }
   }
   function save(values) {
     const { kind, item, defaults } = editing.value

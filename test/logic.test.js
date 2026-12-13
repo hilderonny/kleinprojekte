@@ -1,17 +1,13 @@
-import { describe, it, expect, beforeEach } from 'vitest'
-import { setActivePinia, createPinia } from 'pinia'
-import { useDataStore } from '../src/stores/data.js'
-import { agenda, progress, tasksByPhase, costSummary } from '../src/lib/planning.js'
+import { describe, it, expect } from 'vitest'
+import { progress, tasksByPhase, costSummary } from '../src/lib/planning.js'
 import { formatDate, relative, parseMoney, addDays, daysBetween } from '../src/lib/dates.js'
-import { loadSave, emptySave, SAVE_VERSION } from '../src/lib/schema.js'
+import { loadProject, emptyProject, splitLegacySave, SAVE_VERSION, Task, Cost } from '../src/lib/schema.js'
+import { projectFromTemplate } from '../src/lib/templates.js'
+import { nameError, sanitizeName, sameName } from '../src/lib/names.js'
+import { LOCK_MS, isExpired, remainingText } from '../src/lib/lock.js'
 import { toVCard, toVCards, parseVCards } from '../src/lib/vcard.js'
 
 const T = '2026-12-06'
-let s
-beforeEach(() => {
-  setActivePinia(createPinia())
-  s = useDataStore()
-})
 
 describe('dates', () => {
   it('formats and computes', () => {
@@ -31,86 +27,76 @@ describe('dates', () => {
   })
 })
 
-describe('store + planning', () => {
+describe('planning', () => {
   it('creates project from template with phases and tasks', () => {
-    const p = s.createProject({ name: 'Bad' }, 'umbau')
-    expect(p.phases).toContain('Planung')
-    expect(s.data.tasks.filter((t) => t.projectId === p.id).length).toBeGreaterThan(5)
-    const groups = tasksByPhase(p, s.data.tasks)
-    expect(groups[0].name).toBe('Planung')
+    const d = projectFromTemplate('umbau', { color: '#123456' })
+    expect(d.project.phases).toContain('Planung')
+    expect(d.project.color).toBe('#123456')
+    expect(d.tasks.length).toBeGreaterThan(5)
+    expect(tasksByPhase(d.project.phases, d.tasks)[0].name).toBe('Planung')
   })
 
-  it('builds agenda only from active projects', () => {
-    const a = s.createProject({ name: 'A' })
-    const b = s.createProject({ name: 'B', status: 'pausiert' })
-    s.add('tasks', { projectId: a.id, title: 'alt', due: '2026-12-01' })
-    s.add('tasks', { projectId: a.id, title: 'heute', due: T })
-    s.add('tasks', { projectId: a.id, title: 'bald', due: '2026-12-10' })
-    s.add('tasks', { projectId: a.id, title: 'später', due: '2027-02-01' })
-    s.add('tasks', { projectId: b.id, title: 'pausiert', due: T })
-    s.add('appointments', { projectId: a.id, title: 'Termin', date: '2026-12-20' })
-    const g = agenda(s.data, T)
-    expect(g.overdue.map((t) => t.title)).toEqual(['alt'])
-    expect(g.today.map((t) => t.title)).toEqual(['heute'])
-    expect(g.soon.map((t) => t.title)).toEqual(['bald'])
-    expect(g.appointments).toHaveLength(1)
+  it('computes progress and costs', () => {
+    const d = emptyProject({ budget: 100 })
+    d.tasks = [Task.parse({ id: '1', title: 'x', done: true }), Task.parse({ id: '2', title: 'y' })]
+    expect(progress(d)).toEqual({ done: 1, total: 2, percent: 50 })
+    d.costs = [Cost.parse({ id: 'a', title: 'a', amount: 70.1, date: T }), Cost.parse({ id: 'b', title: 'b', amount: 40.2, date: T, paid: false })]
+    expect(costSummary(d)).toMatchObject({ total: 110.3, paid: 70.1, open: 40.2, remaining: -10.3, over: true })
   })
+})
 
-  it('toggles tasks and computes progress', () => {
-    const p = s.createProject({ name: 'P' })
-    const t = s.add('tasks', { projectId: p.id, title: 'x' })
-    s.add('tasks', { projectId: p.id, title: 'y' })
-    s.toggleTask(t.id, T)
-    expect(s.get('tasks', t.id)).toMatchObject({ done: true, doneAt: T })
-    expect(progress(s.data, p.id)).toEqual({ done: 1, total: 2, percent: 50 })
+describe('names', () => {
+  it('validates file names', () => {
+    expect(nameError('Bad im Keller')).toBe(null)
+    expect(nameError('Umbau 2026 (Küche)')).toBe(null)
+    for (const bad of ['', '  ', ' x', 'a/b', 'a\\b', 'a:b', 'a?', 'a*', 'a|b', 'a"b', '<a>', '..', '.x', 'x.', 'CON', 'com1.txt', 'x'.repeat(101)])
+      expect(nameError(bad), bad).toBeTruthy()
+    expect(sanitizeName(' a/b: c. ')).toBe('a-b- c')
+    expect(sanitizeName('..')).toBe('Projekt')
+    expect(sanitizeName('nul')).toBe('nul-Projekt')
+    expect(sameName('Bad', 'BAD')).toBe(true)
   })
+})
 
-  it('sums costs against budget', () => {
-    const p = s.createProject({ name: 'P', budget: 100 })
-    s.add('costs', { projectId: p.id, title: 'a', amount: 70.1, date: T })
-    s.add('costs', { projectId: p.id, title: 'b', amount: 40.2, date: T, paid: false })
-    expect(costSummary(s.data, p.id)).toMatchObject({ total: 110.3, paid: 70.1, open: 40.2, remaining: -10.3, over: true })
-  })
-
-  it('deletes project with its data and unlinks contacts', () => {
-    const p = s.createProject({ name: 'P' }, 'facharbeit')
-    s.add('notes', { projectId: p.id, date: T, text: 'n' })
-    const c = s.add('contacts', { name: 'Max', projectIds: [p.id] })
-    s.remove('projects', p.id)
-    expect(s.data.tasks).toHaveLength(0)
-    expect(s.data.notes).toHaveLength(0)
-    expect(s.get('contacts', c.id).projectIds).toEqual([])
-  })
-
-  it('imports contacts without duplicates', () => {
-    const p = s.createProject({ name: 'P' })
-    expect(s.importContacts([{ name: 'A', phone: '1' }, { name: 'B', phone: '2' }])).toBe(2)
-    expect(s.importContacts([{ name: 'A', phone: '1' }], p.id)).toBe(0)
-    expect(s.data.contacts.find((c) => c.name === 'A').projectIds).toEqual([p.id])
-  })
-
-  it('rejects invalid input', () => {
-    expect(() => s.add('tasks', { title: '' })).toThrow()
+describe('lock', () => {
+  it('expires after 30 minutes', () => {
+    const t = 1_000_000
+    expect(isExpired(t, t + LOCK_MS - 1)).toBe(false)
+    expect(isExpired(t, t + LOCK_MS)).toBe(true)
+    expect(remainingText(t, t + 7 * 60000 + 1)).toBe('noch 23 Min.')
+    expect(remainingText(t, t + LOCK_MS)).toBe('abgelaufen')
   })
 })
 
 describe('save format', () => {
-  it('round-trips export/import', () => {
-    const p = s.createProject({ name: 'Haus', budget: 5000 }, 'umbau')
-    s.add('contacts', { name: 'Fliesenleger', phone: '0170', projectIds: [p.id] })
-    const json = s.exportJson()
-    expect(s.meta.lastExport).toBeTruthy()
-    s.reset()
-    expect(s.data.projects).toHaveLength(0)
-    s.importJson(json)
-    expect(s.data.projects[0].name).toBe('Haus')
-    expect(s.data.contacts).toHaveLength(1)
+  it('loads project files and rejects bad ones', () => {
+    const d = projectFromTemplate('facharbeit')
+    expect(loadProject(JSON.parse(JSON.stringify(d)))).toEqual(d)
+    expect(() => loadProject({ version: SAVE_VERSION + 1 })).toThrow('neueren')
+    expect(() => loadProject({ version: SAVE_VERSION, tasks: [{ id: 'x' }] })).toThrow('ungültige')
+    expect(() => loadProject({ version: 1, projects: [] })).toThrow('Gesamtsicherung')
   })
-  it('rejects bad files', () => {
-    expect(() => s.importJson('nope')).toThrow('kein gültiges JSON')
-    expect(() => loadSave({ version: SAVE_VERSION + 1 })).toThrow('neueren')
-    expect(() => loadSave({ version: SAVE_VERSION, projects: [{ id: 'x' }] })).toThrow('ungültige')
-    expect(loadSave(emptySave()).projects).toEqual([])
+
+  it('splits a version-1 save into project files', () => {
+    const v1 = {
+      version: 1,
+      projects: [
+        { id: 'p1', name: 'Haus', status: 'aktiv', budget: 5000, phases: ['A'], createdAt: 'x', goal: '', start: null, end: null, color: '#000' },
+        { id: 'p2', name: 'Arbeit', createdAt: 'y' },
+      ],
+      tasks: [{ id: 't1', projectId: 'p1', title: 'T' }, { id: 't2', projectId: 'p2', title: 'U' }],
+      costs: [{ id: 'c1', projectId: 'p1', title: 'K', amount: 5, date: T }],
+      contacts: [{ id: 'k1', name: 'Max', projectIds: ['p1', 'p2'] }, { id: 'k2', name: 'Lose', projectIds: [] }],
+    }
+    const { projects, droppedContacts } = splitLegacySave(v1)
+    expect(projects.map((p) => p.name)).toEqual(['Haus', 'Arbeit'])
+    expect(projects[0].data.project.budget).toBe(5000)
+    expect(projects[0].data.tasks).toEqual([expect.objectContaining({ id: 't1', title: 'T' })])
+    expect(projects[0].data.tasks[0].projectId).toBeUndefined()
+    expect(projects[1].data.contacts[0]).not.toHaveProperty('projectIds')
+    expect(projects[1].data.contacts).toHaveLength(1)
+    expect(droppedContacts).toBe(1)
+    expect(() => splitLegacySave({ version: 2 })).toThrow()
   })
 })
 

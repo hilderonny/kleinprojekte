@@ -94,3 +94,8 @@ nav.bottom a.router-link-exact-active, nav.bottom a.active { color: var(--primar
 .overlay { position: fixed; inset: 0; background: #0006; z-index: 10; display: flex; align-items: flex-end; justify-content: center; }
 .sheet { background: var(--bg); width: 100%; max-width: 720px; max-height: 92vh; overflow-y: auto; border-radius: 16px 16px 0 0; padding: 4px 16px calc(16px + env(safe-area-inset-bottom)); }
 .tabs button { padding: 8px 10px; }
+.lockbar { padding-top: 10px; } .lockbar p { margin: 0 0 8px; } .lockbar .toolbar { margin-bottom: 0; }
+.lockbar.mine { border-color: var(--primary); }
+.offline { text-align: center; margin: 0 0 8px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+button:disabled { opacity: 0.5; cursor: default; }

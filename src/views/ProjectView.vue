@@ -1,18 +1,19 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDataStore } from '../stores/data.js'
 import { progress, tasksByPhase, costSummary } from '../lib/planning.js'
 import { formatDate, formatMoney, relative, isoToday } from '../lib/dates.js'
+import { remainingText, formatTime } from '../lib/lock.js'
 import { FORMS, TITLES, STATUS_LABEL } from '../lib/forms.js'
-import { canPickContacts, pickContacts, pickFile } from '../lib/device.js'
-import { parseVCards } from '../lib/vcard.js'
+import { canPickContacts, pickContacts, pickFile, shareOrDownload } from '../lib/device.js'
+import { parseVCards, toVCards } from '../lib/vcard.js'
 import TaskItem from '../components/TaskItem.vue'
 import ContactList from '../components/ContactList.vue'
 import EditSheet from '../components/EditSheet.vue'
 import { useEditor } from '../components/useEditor.js'
 
-const props = defineProps({ id: String })
+const props = defineProps({ name: String })
 const store = useDataStore()
 const route = useRoute()
 const router = useRouter()
@@ -29,68 +30,151 @@ const TABS = [
 const tab = computed(() => TABS.find((t) => t[0] === route.query.tab) ?? TABS[0])
 const setTab = (t) => router.replace({ query: { tab: t } })
 
-const project = computed(() => store.get('projects', props.id))
-const prog = computed(() => progress(store.data, props.id))
+const loading = ref(true)
+const busy = ref(false)
+const message = ref('')
+const confirmUnlock = ref(false)
+const cur = store.cur
+const d = computed(() => (cur.name === props.name ? cur.data : null))
+const info = computed(() => d.value?.project)
+
+onMounted(async () => {
+  try {
+    await store.open(props.name)
+  } catch (e) {
+    message.value = `⚠ ${e.message}`
+  }
+  loading.value = false
+})
+
+const prog = computed(() => progress(d.value))
 const showDone = ref(false)
-const groups = computed(() => (project.value ? tasksByPhase(project.value, store.data.tasks, { showDone: showDone.value }) : []))
-const mine = (kind) => store.data[kind].filter((x) => x.projectId === props.id)
-const appointments = computed(() => mine('appointments').sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)))
+const groups = computed(() => tasksByPhase(info.value.phases, d.value.tasks, { showDone: showDone.value }))
+const appointments = computed(() => [...d.value.appointments].sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)))
 const pastCount = computed(() => appointments.value.filter((a) => a.date < today).length)
 const showPast = ref(false)
-const costs = computed(() => mine('costs').sort((a, b) => b.date.localeCompare(a.date)))
-const sum = computed(() => costSummary(store.data, props.id))
-const notes = computed(() => mine('notes').sort((a, b) => b.date.localeCompare(a.date)))
-const contacts = computed(() => store.data.contacts.filter((c) => c.projectIds.includes(props.id)).sort((a, b) => a.name.localeCompare(b.name)))
-const otherContacts = computed(() => store.data.contacts.filter((c) => !c.projectIds.includes(props.id)).sort((a, b) => a.name.localeCompare(b.name)))
-const message = ref('')
+const costs = computed(() => [...d.value.costs].sort((a, b) => b.date.localeCompare(a.date)))
+const sum = computed(() => costSummary(d.value))
+const notes = computed(() => [...d.value.notes].sort((a, b) => b.date.localeCompare(a.date)))
+const contacts = computed(() => [...d.value.contacts].sort((a, b) => a.name.localeCompare(b.name)))
+
+// Lokale Änderungen behalten, wenn der Server inzwischen neuer ist? Abbrechen = behalten (sicherer Standard).
+const keepLocal = () =>
+  !confirm('Auf dem Server liegt inzwischen ein neuerer Stand.\n\nOK = Server-Stand laden, deine lokalen Änderungen verwerfen.\nAbbrechen = deine lokalen Änderungen behalten.')
+
+async function run(fn, ok = '') {
+  busy.value = true
+  message.value = ''
+  try {
+    await fn()
+    message.value = ok
+  } catch (e) {
+    message.value = `⚠ ${e.message}`
+  }
+  busy.value = false
+}
+const checkout = () => run(() => store.checkout(keepLocal))
+const saveProject = () => run(() => store.save(keepLocal), '✔ Gespeichert. Das Projekt bleibt ausgecheckt.')
+const checkin = () => run(() => store.checkin(keepLocal), '✔ Eingecheckt.')
+const discard = () => {
+  const q = cur.dirty ? 'Bearbeitung beenden und ungespeicherte Änderungen verwerfen?' : 'Bearbeitung beenden, ohne zu speichern?'
+  if (confirm(q)) run(() => store.discard())
+}
+const unlock = () => {
+  confirmUnlock.value = false
+  run(() => store.unlock(), 'Sperre aufgehoben.')
+}
 
 function add() {
   const kind = tab.value[2]
-  if (kind === 'contacts') return open('contacts', null, { projectIds: [props.id] })
-  const defaults = { projectId: props.id }
-  if (kind !== 'tasks') defaults.date = today
-  open(kind, null, defaults)
+  open(kind, null, kind === 'tasks' || kind === 'contacts' ? {} : { date: today })
 }
 
-function deleteEdited() {
-  if (editing.value.kind === 'projects') {
-    store.remove('projects', props.id)
-    close()
-    router.replace('/projekte')
-  } else delItem()
+async function saveEdited(values) {
+  if (editing.value.kind !== 'project') return save(values)
+  const { name, ...rest } = values
+  close()
+  store.updateProject(rest)
+  if (name.trim() !== cur.name)
+    await run(async () => {
+      await store.rename(name)
+      router.replace({ path: `/projekt/${encodeURIComponent(cur.name)}`, query: route.query })
+    }, '✔ Umbenannt.')
 }
 
-function link(e) {
-  const c = store.get('contacts', e.target.value)
-  if (c) store.update('contacts', c.id, { projectIds: [...c.projectIds, props.id] })
-  e.target.value = ''
+async function deleteEdited() {
+  if (editing.value.kind !== 'project') return delItem()
+  close()
+  await run(async () => {
+    await store.deleteProject()
+    router.replace('/')
+  })
 }
-const unlink = (c) => store.update('contacts', c.id, { projectIds: c.projectIds.filter((p) => p !== props.id) })
+
+const download = () => shareOrDownload(`${cur.name}.json`, store.exportJson(), 'application/json')
+async function upload() {
+  const text = await pickFile('.json,application/json')
+  if (!text) return
+  if (!confirm('Der aktuelle Stand dieses Projekts wird durch die Datei ersetzt. Fortfahren?')) return
+  try {
+    store.importJson(text)
+    message.value = '✔ Eingespielt. Zum Übernehmen auf den Server „Speichern“ antippen.'
+  } catch (e) {
+    message.value = `⚠ ${e.message}`
+  }
+}
 
 async function fromPhone() {
   try {
-    const n = store.importContacts(await pickContacts(), props.id)
-    message.value = `${n} Kontakt(e) übernommen.`
+    message.value = `${store.importContacts(await pickContacts())} Kontakt(e) übernommen.`
   } catch {
     message.value = 'Die Kontaktauswahl wurde abgebrochen.'
   }
 }
 async function fromFile() {
   const text = await pickFile('.vcf,text/vcard')
-  if (text) message.value = `${store.importContacts(parseVCards(text), props.id)} Kontakt(e) übernommen.`
+  if (text) message.value = `${store.importContacts(parseVCards(text))} Kontakt(e) übernommen.`
 }
+const exportContacts = () => shareOrDownload(`${cur.name}-kontakte.vcf`, toVCards(d.value.contacts), 'text/vcard')
 </script>
 
 <template>
-  <section v-if="project">
-    <header class="project-head" :style="{ '--c': project.color }">
-      <h1><span class="dot" aria-hidden="true" />{{ project.name }}</h1>
-      <button class="icon" aria-label="Projekt bearbeiten" @click="open('projects', project)">✎</button>
+  <section v-if="d">
+    <header class="project-head" :style="{ '--c': info.color }">
+      <h1><span class="dot" aria-hidden="true" />{{ cur.name }}</h1>
+      <button v-if="store.editable" class="icon" aria-label="Projekt bearbeiten" @click="open('project', { name: cur.name, ...info })">✎</button>
     </header>
-    <p v-if="project.goal" class="goal">{{ project.goal }}</p>
+
+    <!-- Auscheck-Zustand -->
+    <div class="card lockbar" :class="{ mine: store.editable }">
+      <template v-if="store.editable">
+        <p v-if="store.expired" class="late">⚠ Sperre abgelaufen – beim Speichern wird neu ausgecheckt.</p>
+        <p v-else>✎ Ausgecheckt · {{ remainingText(cur.checkedOutAt, store.now) }}</p>
+        <div class="toolbar">
+          <button :class="cur.dirty ? 'primary' : 'secondary'" :disabled="busy" @click="saveProject">
+            {{ cur.dirty ? '● Speichern' : 'Speichern' }}<span v-if="cur.dirty" class="sr"> (ungespeicherte Änderungen)</span>
+          </button>
+          <button class="secondary" :disabled="busy" @click="checkin">⤓ Einchecken</button>
+          <button class="secondary" :disabled="busy" @click="discard">Abbrechen</button>
+        </div>
+      </template>
+      <template v-else>
+        <p v-if="cur.lockedUntil">🔒 Auf einem anderen Gerät ausgecheckt bis {{ formatTime(cur.lockedUntil) }} Uhr – nur Ansicht.</p>
+        <p v-else>👁 Nur Ansicht. Zum Bearbeiten auschecken.</p>
+        <p v-if="cur.dirty" class="late">● Ungespeicherte Änderungen auf diesem Gerät. Zum Weiterarbeiten erneut auschecken.</p>
+        <div class="toolbar">
+          <button v-if="!cur.lockedUntil" class="primary" :disabled="busy || !store.online" @click="checkout">✎ Auschecken &amp; bearbeiten</button>
+          <button v-else class="secondary" :disabled="busy || !store.online" @click="confirmUnlock = true">🔓 Sperre aufheben</button>
+        </div>
+      </template>
+      <p v-if="cur.dirty && cur.serverNewer" class="hint">Hinweis: Auf dem Server gibt es inzwischen einen neueren Stand.</p>
+      <p v-if="message" class="hint" role="status">{{ message }}</p>
+    </div>
+
+    <p v-if="info.goal" class="goal">{{ info.goal }}</p>
     <p class="meta">
-      <span>{{ STATUS_LABEL[project.status] }}</span>
-      <span v-if="project.end">🏁 {{ formatDate(project.end) }} ({{ relative(project.end, today) }})</span>
+      <span>{{ STATUS_LABEL[info.status] }}</span>
+      <span v-if="info.end">🏁 {{ formatDate(info.end) }} ({{ relative(info.end, today) }})</span>
       <span>{{ prog.done }}/{{ prog.total }} Aufgaben erledigt</span>
       <span v-if="sum.budget != null" :class="{ late: sum.over }">{{ sum.over ? '⚠' : '€' }} {{ formatMoney(sum.total) }} von {{ formatMoney(sum.budget) }}</span>
     </p>
@@ -169,31 +253,57 @@ async function fromFile() {
     <!-- Kontakte -->
     <template v-if="tab[0] === 'kontakte'">
       <div class="toolbar">
-        <button v-if="canPickContacts()" class="secondary" @click="fromPhone">📱 Aus Telefon</button>
-        <button class="secondary" @click="fromFile">📇 vCard-Datei</button>
-        <select v-if="otherContacts.length" aria-label="Vorhandenen Kontakt zuordnen" @change="link">
-          <option value="">Vorhandenen zuordnen …</option>
-          <option v-for="c in otherContacts" :key="c.id" :value="c.id">{{ c.name }}</option>
-        </select>
+        <button v-if="store.editable && canPickContacts()" class="secondary" @click="fromPhone">📱 Aus Telefon</button>
+        <button v-if="store.editable" class="secondary" @click="fromFile">📇 vCard-Datei</button>
+        <button v-if="contacts.length" class="secondary" @click="exportContacts">⇪ Alle ins Adressbuch</button>
       </div>
-      <p v-if="message" class="hint" role="status">{{ message }}</p>
-      <p v-if="!contacts.length" class="empty">Keine Kontakte zugeordnet.</p>
-      <ContactList :contacts="contacts" unlinkable @edit="(c) => open('contacts', c)" @unlink="unlink" />
+      <p v-if="!contacts.length" class="empty">Keine Kontakte.</p>
+      <ContactList :contacts="contacts" @edit="(c) => open('contacts', c)" />
     </template>
 
-    <button class="fab" :aria-label="`${TITLES[tab[2]]} hinzufügen`" @click="add">＋</button>
+    <div class="card">
+      <h2>Projektdatei</h2>
+      <div class="toolbar">
+        <button class="secondary" @click="download">⇩ JSON herunterladen</button>
+        <button v-if="store.editable" class="secondary" @click="upload">⇧ JSON einspielen</button>
+      </div>
+    </div>
+
+    <button v-if="store.editable" class="fab" :aria-label="`${TITLES[tab[2]]} hinzufügen`" @click="add">＋</button>
 
     <EditSheet
       v-if="editing"
       :title="TITLES[editing.kind]"
       :fields="FORMS[editing.kind]"
       :value="editing.item ?? editing.defaults"
-      :phases="project.phases"
+      :phases="info.phases"
       :can-delete="!!editing.item"
-      @save="save"
+      @save="saveEdited"
       @delete="deleteEdited"
       @close="close"
     />
+
+    <div v-if="confirmUnlock" class="overlay" @click.self="confirmUnlock = false">
+      <div class="sheet" role="alertdialog" aria-labelledby="unlock-title">
+        <h2 id="unlock-title">Sperre aufheben?</h2>
+        <p>Das Projekt ist gerade auf einem anderen Gerät ausgecheckt (bis {{ formatTime(cur.lockedUntil) }} Uhr). Wenn du die Sperre aufhebst:</p>
+        <ul class="help">
+          <li>kann jedes Gerät das Projekt sofort wieder auschecken und bearbeiten,</li>
+          <li>bekommt das andere Gerät davon nichts mit und kann weiter speichern,</li>
+          <li>überschreibt dann, wer zuletzt speichert, die Änderungen des anderen.</li>
+        </ul>
+        <p>Nur aufheben, wenn auf dem anderen Gerät sicher nicht mehr gearbeitet wird (z. B. Einchecken vergessen).</p>
+        <div class="actions">
+          <span class="grow" />
+          <button class="secondary" @click="confirmUnlock = false">Abbrechen</button>
+          <button class="danger" @click="unlock">Sperre aufheben</button>
+        </div>
+      </div>
+    </div>
   </section>
-  <p v-else class="empty">Projekt nicht gefunden. <RouterLink to="/projekte">Zur Übersicht</RouterLink></p>
+  <p v-else-if="loading" class="empty">Wird geladen …</p>
+  <div v-else class="empty">
+    <p>{{ message || 'Projekt nicht gefunden.' }}</p>
+    <RouterLink to="/">Zur Übersicht</RouterLink>
+  </div>
 </template>

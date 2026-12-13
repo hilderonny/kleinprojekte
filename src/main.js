@@ -2,16 +2,14 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import App from './App.vue'
-import { useDataStore, persistDataStore } from './stores/data.js'
+import { useDataStore } from './stores/data.js'
 import './style.css'
 
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: '/', component: () => import('./views/TodayView.vue') },
-    { path: '/projekte', component: () => import('./views/ProjectsView.vue') },
-    { path: '/projekt/:id', component: () => import('./views/ProjectView.vue'), props: true },
-    { path: '/kontakte', component: () => import('./views/ContactsView.vue') },
+    { path: '/', component: () => import('./views/ProjectsView.vue') },
+    { path: '/projekt/:name', component: () => import('./views/ProjectView.vue'), props: true },
     { path: '/mehr', component: () => import('./views/MoreView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
@@ -19,5 +17,8 @@ const router = createRouter({
 })
 
 const app = createApp(App).use(createPinia()).use(router)
-persistDataStore(useDataStore())
+const store = useDataStore()
+store.init()
+setInterval(() => store.tick(), 15000)
+navigator.storage?.persist?.().catch(() => {})
 app.mount('#app')

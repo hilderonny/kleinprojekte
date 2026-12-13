@@ -3,9 +3,12 @@
   "private": true,
   "version": "0.1.0",
   "license": "0BSD",
+  "engines": { "node": ">=22" },
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "server": "node server/index.js",
+    "start": "node server/index.js",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",

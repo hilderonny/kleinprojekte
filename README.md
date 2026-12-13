@@ -1,23 +1,26 @@
 # Kleinprojekte
 
-Schlanke Web-App (PWA) für private Kleinprojekte – z. B. Umbau am Haus, Facharbeit, Studium. Läuft im Browser, lässt sich auf dem Smartphone installieren und funktioniert offline. Alle Daten bleiben auf dem Gerät.
+Schlanke Web-App (PWA) für private Kleinprojekte – z. B. Umbau am Haus, Facharbeit, Studium. Die Projekte liegen als JSON-Dateien auf einem eigenen kleinen Node-Server und sind von allen Geräten aus erreichbar.
 
 ## Funktionen
-- **Heute**: überfällige und bald fällige Aufgaben sowie Termine aller aktiven Projekte
-- **Projekte** mit Vorlagen (Umbau, Facharbeit, Studium), Phasen, Fortschritt, Status
-- **Aufgaben**, **Termine**, **Notizen** je Projekt
-- **Kosten**: Ausgaben mit bezahlt/offen, Abgleich mit Budget
-- **Kontakte**: Anruf/E-Mail per Antippen; Übernahme aus dem Telefon (Android/Chrome) oder per vCard, Rückgabe ins Adressbuch als vCard
-- **Datensicherung** als JSON-Datei (Export/Import)
+- **Projekte** mit Vorlagen (Umbau, Facharbeit, Studium), Phasen, Fortschritt, Status – je Projekt eine Datei `<Name>.json`
+- **Auschecken / Einchecken**: Sperre gegen gleichzeitiges Bearbeiten (30 Minuten, erneuert sich beim Speichern), „Sperre aufheben“ für vergessene Sperren
+- **Aufgaben**, **Termine**, **Notizen**, **Kosten** (bezahlt/offen, Budget) und **Kontakte** je Projekt
+- Offline: zuletzt geladener Stand lesbar, ausgecheckte Projekte bearbeitbar
+- Projektdatei als JSON herunterladen und wieder einspielen
 
-## Installation auf dem Smartphone
-Seite im Browser öffnen → Menü → „Zum Startbildschirm hinzufügen“ (iPhone: Safari → Teilen → „Zum Home-Bildschirm“).
+## Betrieb
+```
+npm ci
+npm run build                     # → dist/
+DATA_DIR=/srv/kleinprojekte/data npm start   # API auf 127.0.0.1:3000
+```
+Caddy liefert `dist/` aus, leitet `/api/*` an den Node-Server weiter und schützt alles per Basic Auth – siehe `docs/Caddyfile.example`. Der Server lauscht standardmäßig nur auf `127.0.0.1`.
 
 ## Entwicklung
 ```
 npm install
-npm run dev
+npm run server   # API (Daten in ./data)
+npm run dev      # Vite, leitet /api an den Server weiter
 npm test
-npm run build
 ```
-Veröffentlichung: Push auf `main` → GitHub Pages (einmalig Settings → Pages → Source „GitHub Actions“).

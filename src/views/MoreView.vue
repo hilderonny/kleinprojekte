@@ -1,31 +1,32 @@
 <script setup>
 import { ref } from 'vue'
-import { useDataStore } from '../stores/data.js'
-import { shareOrDownload, pickFile } from '../lib/device.js'
-import { formatDate, isoToday } from '../lib/dates.js'
+import { useDataStore, LEGACY_KEY } from '../stores/data.js'
+import { pickFile } from '../lib/device.js'
 
 const store = useDataStore()
 const message = ref('')
+const legacy = ref(globalThis.localStorage?.getItem(LEGACY_KEY))
 
-async function exportData() {
-  await shareOrDownload(`kleinprojekte-${isoToday()}.json`, store.exportJson(), 'application/json')
-  message.value = '✔ Sicherung erstellt.'
-}
-async function importData() {
-  const text = await pickFile('.json,application/json')
-  if (!text) return
-  if (!confirm('Alle aktuellen Daten werden durch die Sicherung ersetzt. Fortfahren?')) return
+async function importText(text) {
   try {
-    store.importJson(text)
-    message.value = '✔ Sicherung eingespielt.'
+    const { created, droppedContacts } = await store.importLegacy(text)
+    message.value = `✔ ${created.length} Projekt(e) übertragen: ${created.join(', ') || '–'}.`
+    if (droppedContacts) message.value += ` ${droppedContacts} Kontakt(e) ohne Projekt wurden nicht übernommen.`
+    return true
   } catch (e) {
     message.value = `⚠ ${e.message}`
+    return false
   }
 }
-function resetAll() {
-  if (confirm('Wirklich ALLE Daten auf diesem Gerät löschen?') && confirm('Sicher? Das lässt sich nicht rückgängig machen.')) {
-    store.reset()
-    message.value = 'Alle Daten gelöscht.'
+async function fromFile() {
+  const text = await pickFile('.json,application/json')
+  if (text) await importText(text)
+}
+async function fromDevice() {
+  if (await importText(legacy.value)) {
+    localStorage.setItem(`${LEGACY_KEY}-v1-uebertragen`, legacy.value)
+    localStorage.removeItem(LEGACY_KEY)
+    legacy.value = null
   }
 }
 </script>
@@ -34,36 +35,31 @@ function resetAll() {
   <section>
     <h1>Mehr</h1>
     <div class="card">
-      <h2>Datensicherung</h2>
-      <p>
-        Alle Daten liegen nur auf diesem Gerät. Eine Sicherung als Datei schützt vor Verlust und dient zum Umzug auf ein anderes Gerät.
-      </p>
-      <p class="meta">
-        <span>Letzte Sicherung: {{ store.meta.lastExport ? formatDate(store.meta.lastExport) : '⚠ noch nie' }}</span>
-      </p>
-      <div class="toolbar">
-        <button class="primary" @click="exportData">⇩ Sicherung erstellen</button>
-        <button class="secondary" @click="importData">⇧ Sicherung einspielen</button>
-      </div>
-      <p v-if="message" class="hint" role="status">{{ message }}</p>
-    </div>
-    <div class="card">
       <h2>Kurzanleitung</h2>
       <ul class="help">
-        <li><b>Heute</b> zeigt überfällige und bald fällige Aufgaben sowie Termine aller aktiven Projekte.</li>
-        <li><b>＋</b> unten rechts legt im aktuellen Bereich etwas Neues an. Antippen eines Eintrags öffnet ihn zum Bearbeiten.</li>
-        <li>Der Kreis vor einer Aufgabe hakt sie ab.</li>
-        <li>Pausierte und fertige Projekte erscheinen nicht unter „Heute“.</li>
+        <li>Projekte liegen auf dem Server – jedes Projekt als eigene Datei. Alle verbundenen Geräte sehen dieselben Projekte.</li>
         <li>
-          <b>Kontakte</b>: „Aus Telefon“ (nur Android/Chrome) übernimmt Kontakte aus dem Adressbuch, 📇 gibt einen Kontakt ans Adressbuch des Telefons zurück. Eine automatische
-          Synchronisation ist für Web-Apps technisch nicht möglich.
+          <b>Auschecken</b> sperrt ein Projekt für andere Geräte, damit nur auf einem Gerät gleichzeitig bearbeitet wird. Die Sperre gilt 30 Minuten und
+          verlängert sich bei jedem <b>Speichern</b>. <b>Einchecken</b> speichert und gibt das Projekt wieder frei.
         </li>
-        <li>Installation: im Browser-Menü „Zum Startbildschirm hinzufügen“ wählen. Danach funktioniert die App auch offline.</li>
+        <li>Ein farbiger Speichern-Knopf mit ● zeigt ungespeicherte Änderungen. Sie bleiben auch offline auf dem Gerät erhalten.</li>
+        <li>Ohne Verbindung lässt sich ein ausgechecktes Projekt weiter bearbeiten; gespeichert wird, sobald wieder Verbindung besteht.</li>
+        <li>„Sperre aufheben“ nur nutzen, wenn auf dem anderen Gerät sicher nicht mehr gearbeitet wird.</li>
+        <li>Die Projektdatei lässt sich als JSON herunterladen und später wieder einspielen (z. B. um einen älteren Stand wiederherzustellen).</li>
+        <li>
+          <b>Kontakte</b>: „Aus Telefon“ (nur Android/Chrome) übernimmt Kontakte aus dem Adressbuch, 📇 gibt einen Kontakt ans Adressbuch zurück.
+        </li>
+        <li>Installation: im Browser-Menü „Zum Startbildschirm hinzufügen“ wählen.</li>
       </ul>
     </div>
     <div class="card">
-      <h2>Gefahrenbereich</h2>
-      <button class="danger" @click="resetAll">Alle Daten löschen</button>
+      <h2>Daten der alten Version übernehmen</h2>
+      <p>Überträgt eine Gesamtsicherung der früheren App-Version als einzelne Projekte auf den Server.</p>
+      <div class="toolbar">
+        <button v-if="legacy" class="primary" :disabled="!store.online" @click="fromDevice">⇧ Daten dieses Geräts übertragen</button>
+        <button class="secondary" :disabled="!store.online" @click="fromFile">⇧ Sicherungsdatei übertragen</button>
+      </div>
+      <p v-if="message" class="hint" role="status">{{ message }}</p>
     </div>
   </section>
 </template>

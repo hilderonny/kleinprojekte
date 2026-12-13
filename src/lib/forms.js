@@ -1,11 +1,12 @@
 // Felddefinitionen für den Bearbeiten-Dialog. Pflichtfelder: required.
 import { STATUS } from './schema.js'
+import { cleanName, nameError } from './names.js'
 
 export const STATUS_LABEL = { aktiv: '▶ Aktiv', pausiert: '⏸ Pausiert', fertig: '✔ Fertig' }
 
 export const FORMS = {
-  projects: [
-    { key: 'name', label: 'Name', required: true },
+  project: [
+    { key: 'name', label: 'Name', required: true, check: (v) => nameError(cleanName(v)) },
     { key: 'goal', label: 'Ziel', type: 'textarea' },
     { key: 'start', label: 'Beginn', type: 'date' },
     { key: 'end', label: 'Ziel-Termin', type: 'date' },
@@ -50,7 +51,7 @@ export const FORMS = {
 }
 
 export const TITLES = {
-  projects: 'Projekt',
+  project: 'Projekt',
   tasks: 'Aufgabe',
   appointments: 'Termin',
   costs: 'Ausgabe',

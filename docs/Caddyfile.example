@@ -1,0 +1,14 @@
+# Beispiel: App + API hinter Basic Auth. Passwort-Hash erzeugen: caddy hash-password
+projekte.example.de {
+	basic_auth {
+		ich $2a$14$HIER_DEN_HASH_EINFUEGEN
+	}
+	encode gzip
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3000
+	}
+	handle {
+		root * /srv/kleinprojekte/dist
+		file_server
+	}
+}

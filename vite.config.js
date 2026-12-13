@@ -8,12 +8,14 @@ export default defineConfig({
     vue(),
     VitePWA({
       registerType: 'autoUpdate',
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,png}'] },
+      // Manifest mit Zugangsdaten laden (Basic Auth über Caddy); API nie aus dem Cache.
+      useCredentials: true,
+      workbox: { globPatterns: ['**/*.{js,css,html,svg,png}'], navigateFallbackDenylist: [/\/api\//] },
       manifest: {
         name: 'Kleinprojekte',
         short_name: 'Projekte',
         lang: 'de',
-        description: 'Private Kleinprojekte planen: Aufgaben, Termine, Kosten, Kontakte',
+        description: 'Private Kleinprojekte planen: Aufgaben, Termine, Kosten, Kontakte – auf allen Geräten',
         theme_color: '#2f6f4f',
         background_color: '#f4f2ee',
         display: 'standalone',
@@ -26,5 +28,6 @@ export default defineConfig({
       },
     }),
   ],
+  server: { proxy: { '/api': 'http://127.0.0.1:3000' } },
   test: { environment: 'node' },
 })

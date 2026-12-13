@@ -3,8 +3,8 @@
 import { toVCard } from '../lib/vcard.js'
 import { shareOrDownload } from '../lib/device.js'
 
-defineProps({ contacts: Array, unlinkable: Boolean })
-defineEmits(['edit', 'unlink'])
+defineProps({ contacts: Array })
+defineEmits(['edit'])
 
 const fileName = (c) => `${c.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'kontakt'}.vcf`
 </script>
@@ -25,7 +25,6 @@ const fileName = (c) => `${c.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'k
         <button class="icon" :aria-label="`${c.name} ins Telefon-Adressbuch übernehmen`" title="Ins Adressbuch" @click="shareOrDownload(fileName(c), toVCard(c), 'text/vcard')">
           📇
         </button>
-        <button v-if="unlinkable" class="icon" :aria-label="`${c.name} vom Projekt lösen`" title="Vom Projekt lösen" @click="$emit('unlink', c)">✕</button>
       </span>
     </li>
   </ul>
